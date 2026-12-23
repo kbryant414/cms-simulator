@@ -1,6 +1,6 @@
 {
   "about": "Fictional mapping data for the simulated warehouse tables Mapping.MAP.tblCMS and Mapping.MAP.tblSkillVdnLibrary. Servers are listed in the same order as the fake Supervisor's servers (supervisor.defaultServerNames). Each server's library rows are built from the shared split list: CMS Item Name = commonName + '_' + itemName, and VendorName/Landing come from the server.",
-  "version": 1,
+  "version": 2,
   "startDate": "2020-01-01",
   "endDate": "2099-12-31",
   "servers": [
@@ -15,12 +15,12 @@
     {"split": 1053, "lob": "Sales", "subLob": "Sales Acquisition", "engSpn": "English", "itemName": "SlsAcqEn"},
     {"split": 1324, "lob": "Sales", "subLob": "Upgrade", "engSpn": "English", "itemName": "SlsUpgEn"},
     {"split": 1586, "lob": "Sales", "subLob": "Sales Acquisition", "engSpn": "Spanish", "itemName": "SlsAcqSp"},
-    {"split": 3592, "lob": "Customer Solutions", "subLob": "Retention", "engSpn": "English", "itemName": "CsRetEn"},
-    {"split": 4089, "lob": "Customer Solutions", "subLob": "Retention", "engSpn": "Spanish", "itemName": "CsRetSp"},
-    {"split": 4629, "lob": "Customer Solutions", "subLob": "Billing", "engSpn": "English", "itemName": "CsBillEn"},
+    {"split": 3592, "lob": "Retention", "subLob": "Retention", "engSpn": "English", "itemName": "CsRetEn"},
+    {"split": 4089, "lob": "Retention", "subLob": "Retention", "engSpn": "Spanish", "itemName": "CsRetSp"},
+    {"split": 4629, "lob": "Retention", "subLob": "Billing", "engSpn": "English", "itemName": "CsBillEn"},
     {"split": 4980, "lob": "Sales", "subLob": "Bulk", "engSpn": "English", "itemName": "SlsBulkEn"},
-    {"split": 7722, "lob": "Customer Solutions", "subLob": "Disconnect", "engSpn": "English", "itemName": "CsDiscEn"},
+    {"split": 7722, "lob": "Retention", "subLob": "Disconnect", "engSpn": "English", "itemName": "CsDiscEn"},
     {"split": 8364, "lob": "Sales", "subLob": "Upgrade", "engSpn": "Spanish", "itemName": "SlsUpgSp"},
-    {"split": 8967, "lob": "Customer Solutions", "subLob": "Moves", "engSpn": "English", "itemName": "CsMoveEn"}
+    {"split": 8967, "lob": "Retention", "subLob": "Moves", "engSpn": "English", "itemName": "CsMoveEn"}
   ]
 }
