@@ -1,0 +1,60 @@
+{
+  "about": "Fictional Avaya CMS Designer report definitions used by reports.py. Each column is a CMS item, a sum or difference of items (value), or a ratio (value per denominator) with format whole or percent.",
+  "version": 1,
+  "reports": [
+    {
+      "name": "Integrated\\Designer\\S&R RTR - For Export",
+      "rows": "split",
+      "properties": [
+        {"name": "SPLIT(S)", "type": "splitList"}
+      ],
+      "columns": [
+        {"heading": "SPLIT", "value": "SPLIT"},
+        {"heading": "STF", "value": "STAFFED"},
+        {"heading": "AVL", "value": "AVAILABLE"},
+        {"heading": "CIQ", "value": "INQUEUE + INRING"},
+        {"heading": "ON CLL", "value": "ONACD"},
+        {"heading": "AUX", "value": "INAUX"},
+        {"heading": "AR %", "value": "ABNCALLS", "per": "ACDCALLS + ABNCALLS", "format": "percent"},
+        {"heading": "OFF", "value": "CALLSOFFERED"},
+        {"heading": "ABN", "value": "ABNCALLS"},
+        {"heading": "LCW", "value": "OLDESTCALL"},
+        {"heading": "EWT", "value": "EWTMEDIUM"},
+        {"heading": "ASA", "value": "ANSTIME", "per": "ACDCALLS", "format": "whole", "note": "CMS AVG_ANSWER_SPEED"},
+        {"heading": "AHT", "value": "ACDTIME + ACWTIME + HOLDTIME", "per": "ACDCALLS", "format": "whole", "note": "includes hold time"},
+        {"heading": "Occ %", "value": "I_ACDTIME + I_ACWTIME", "per": "I_STAFFTIME - I_AUXTIME", "format": "percent", "note": "CMS occupancy without AUXIN/AUXOUT calls, which are not simulated"},
+        {"heading": "AUX Time", "value": "I_AUXTIME"},
+        {"heading": "Avail Time", "value": "I_AVAILTIME"},
+        {"heading": "Staffed Time", "value": "I_STAFFTIME"}
+      ]
+    },
+    {
+      "name": "Integrated\\Designer\\S&R RTR Interval - For Export",
+      "rows": "splitInterval",
+      "properties": [
+        {"name": "SPLIT(S)", "type": "splitList"}
+      ],
+      "columns": [
+        {"heading": "ROW_DATE", "value": "ROW_DATE"},
+        {"heading": "STARTTIME", "value": "STARTTIME"},
+        {"heading": "SPLIT", "value": "SPLIT"},
+        {"heading": "STF", "value": "STAFFED"},
+        {"heading": "AVL", "value": "AVAILABLE"},
+        {"heading": "CIQ", "value": "INQUEUE + INRING"},
+        {"heading": "ON CLL", "value": "ONACD"},
+        {"heading": "AUX", "value": "INAUX"},
+        {"heading": "AR %", "value": "ABNCALLS", "per": "ACDCALLS + ABNCALLS", "format": "percent"},
+        {"heading": "OFF", "value": "CALLSOFFERED"},
+        {"heading": "ABN", "value": "ABNCALLS"},
+        {"heading": "LCW", "value": "OLDESTCALL"},
+        {"heading": "EWT", "value": "EWTMEDIUM"},
+        {"heading": "ASA", "value": "ANSTIME", "per": "ACDCALLS", "format": "whole"},
+        {"heading": "AHT", "value": "ACDTIME + ACWTIME + HOLDTIME", "per": "ACDCALLS", "format": "whole"},
+        {"heading": "Occ %", "value": "I_ACDTIME + I_ACWTIME", "per": "I_STAFFTIME - I_AUXTIME", "format": "percent"},
+        {"heading": "AUX Time", "value": "I_AUXTIME"},
+        {"heading": "Avail Time", "value": "I_AVAILTIME"},
+        {"heading": "Staffed Time", "value": "I_STAFFTIME"}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "about": "Fictional mapping data for the simulated warehouse tables Mapping.MAP.tblCMS and Mapping.MAP.tblSkillVdnLibrary. Servers are listed in the same order as the fake Supervisor's servers (supervisor.defaultServerNames). Each server's library rows are built from the shared split list: CMS Item Name = commonName + '_' + itemName, and VendorName/Landing come from the server.",
+  "version": 1,
+  "startDate": "2020-01-01",
+  "endDate": "2099-12-31",
+  "servers": [
+    {"supervisorName": "sales.cms.contoso.net", "serverId": 1, "commonName": "RES", "acd": 1,
+     "division": "Residential", "biller": "Biller A", "market": "National", "vendors": ["Internal"]},
+    {"supervisorName": "commercial.cms.contoso.net", "serverId": 3, "commonName": "SMB", "acd": 1,
+     "division": "Small Business", "biller": "Biller B", "market": "National", "vendors": ["Internal"]},
+    {"supervisorName": "os.cms.contoso.net", "serverId": 2, "commonName": "OS", "acd": 1,
+     "division": "Residential", "biller": "Biller A", "market": "National", "vendors": ["Northwind", "Tailspin", "Woodgrove"]}
+  ],
+  "splits": [
+    {"split": 1053, "lob": "Sales", "subLob": "Sales Acquisition", "engSpn": "English", "itemName": "SlsAcqEn"},
+    {"split": 1324, "lob": "Sales", "subLob": "Upgrade", "engSpn": "English", "itemName": "SlsUpgEn"},
+    {"split": 1586, "lob": "Sales", "subLob": "Sales Acquisition", "engSpn": "Spanish", "itemName": "SlsAcqSp"},
+    {"split": 3592, "lob": "Customer Solutions", "subLob": "Retention", "engSpn": "English", "itemName": "CsRetEn"},
+    {"split": 4089, "lob": "Customer Solutions", "subLob": "Retention", "engSpn": "Spanish", "itemName": "CsRetSp"},
+    {"split": 4629, "lob": "Customer Solutions", "subLob": "Billing", "engSpn": "English", "itemName": "CsBillEn"},
+    {"split": 4980, "lob": "Sales", "subLob": "Bulk", "engSpn": "English", "itemName": "SlsBulkEn"},
+    {"split": 7722, "lob": "Customer Solutions", "subLob": "Disconnect", "engSpn": "English", "itemName": "CsDiscEn"},
+    {"split": 8364, "lob": "Sales", "subLob": "Upgrade", "engSpn": "Spanish", "itemName": "SlsUpgSp"},
+    {"split": 8967, "lob": "Customer Solutions", "subLob": "Moves", "engSpn": "English", "itemName": "CsMoveEn"}
+  ]
+}

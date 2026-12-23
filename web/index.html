@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<!-- Purpose: browser view of the fictional CMS real-time simulator and a SQL panel over the warehouse copy (Pyodide) -->
+<!-- Version: v04 -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CMS Real-Time Simulator</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f5;color:#162e36;font:15px system-ui,sans-serif}
+header{background:#14333b;color:#fff;padding:18px 5%;display:flex;align-items:center;gap:12px}
+header b{font-size:20px}
+header span{margin-left:auto;color:#ade6d7;font-size:13px}
+main{width:min(1280px,94%);margin:4vh auto}
+h1{font-size:clamp(26px,4vw,40px);letter-spacing:-.03em;margin:0}
+p,small{color:#50666b;line-height:1.55}
+section{background:#fff;border:1px solid #dae3df;border-radius:12px;overflow:hidden;margin:22px 0 12px}
+fieldset{border:0;display:flex;gap:14px;flex-wrap:wrap;align-items:end;padding:20px;margin:0;min-width:0}
+label{font-size:13px;font-weight:600;display:flex;flex-direction:column;gap:5px}
+input,select,button{font:inherit;color:inherit;background:#fff;border:1px solid #bacbc8;border-radius:7px;padding:9px 11px;height:42px}
+input[type=number]{width:110px}
+button{background:#006e60;color:#fff;border-color:#006e60;cursor:pointer;font-weight:600}
+button.secondary{background:#fff;color:#006e60}
+button:disabled,input:disabled,select:disabled{opacity:.5;cursor:default}
+.clock{margin-left:auto;text-align:right}
+.clock output{display:block;font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.scroll{overflow:auto;border-top:1px solid #e3e9e7}
+table{border-collapse:collapse;width:100%;white-space:nowrap;font-variant-numeric:tabular-nums}
+caption{text-align:left;padding:12px 16px;color:#50666b;font-size:13px}
+td,th{padding:10px 12px;text-align:right;border-top:1px solid #e3e9e7}
+th{background:#eef2f1;font-size:12px;position:sticky;top:0}
+td:first-child,th:first-child{text-align:left;font-weight:600}
+td.warn{background:#fdecc8;color:#7a4b00;font-weight:600}
+h2{font-size:24px;letter-spacing:-.02em;margin:44px 0 0}
+code{font-size:13px;background:#e8eeec;padding:1px 4px;border-radius:4px}
+textarea{display:block;width:calc(100% - 40px);margin:0 20px;font:13px/1.5 Consolas,monospace;color:inherit;border:1px solid #bacbc8;border-radius:7px;padding:12px;resize:vertical}
+#sqlStatus{display:block;padding:10px 20px}
+#sqlResult td,#sqlResult th{text-align:left}
+</style>
+<header>
+  <svg width="30" height="30" stroke="#78e7c6" stroke-width="5" stroke-linecap="round" aria-hidden="true"><path d="M4 15v5m8-12v18m8-22v16m8-9v5"/></svg>
+  <b>CMS Real-Time Simulator</b><span>Fictional data</span>
+</header>
+<main>
+  <h1>Split/skill real-time report</h1>
+  <p>Ten fictional splits simulated one second at a time from 08:00:00. Choose a seed and time, then run the clock or download the RTR and interval exports in the CMS export layout.</p>
+  <section>
+    <fieldset id="controls" disabled>
+      <label>Seed<input id="seed" type="number" min="0" step="1" value="42"></label>
+      <label>Time<input id="time" type="time" min="08:00:00" max="20:00:00" step="1" value="10:15:00"></label>
+      <button id="go">Go to time</button>
+      <label>Clock speed<select id="speed">
+        <option value="0">Paused</option>
+        <option value="1">Real time</option>
+        <option value="10">10x</option>
+        <option value="60">60x</option>
+        <option value="300">300x</option>
+      </select></label>
+      <label>Report date<input id="date" type="date" value="2026-06-01"></label>
+      <button id="downloadRtr" class="secondary">Download RTR CSV</button>
+      <button id="downloadInterval" class="secondary">Download interval CSV</button>
+      <div class="clock"><small>Simulated clock</small><output id="clock">--:--:--</output></div>
+    </fieldset>
+    <div class="scroll"><table id="report"><caption>Status columns (STF to AUX, LCW, EWT) are live; the rest are day-so-far totals. Highlighted: oldest call waiting 60 seconds or more, or abandon rate of 15% or more.</caption></table></div>
+  </section>
+  <small id="status" role="status" aria-live="polite">Loading Python in your browser&hellip;</small>
+
+  <h2>Query the simulated warehouse</h2>
+  <p>A read-only SQLite copy of the warehouse tables the reporting queries use: <code>[CallData].[vwHsplit]</code>, <code>[Mapping].[tblCMS]</code>, <code>[Mapping].[tblSkillVdnLibrary]</code> and <code>[Reporting].[vwCallData]</code>, with 14 days (2026-05-19 to 2026-06-01, seed 42) for the three fictional CMS servers. The agent tables <code>[CallData].[vwHagent]</code>, <code>[CallData].[vwDagent]</code> and <code>[CallData].[vwHaglog]</code> cover the last 7 days, and <code>[Employee].[vwEmployee]</code> is a fictional roster joined on <code>logid = CMSID</code>. The dialect is SQLite: bracketed names work, but T-SQL functions such as <code>CONVERT</code>, <code>DATEADD</code> and <code>TOP</code> do not.</p>
+  <section>
+    <fieldset id="sqlControls" disabled>
+      <label>Example<select id="sqlExample"></select></label>
+      <button id="sqlRun">Run query</button>
+    </fieldset>
+    <textarea id="sqlText" spellcheck="false" rows="11" aria-label="SQL query"></textarea>
+    <small id="sqlStatus" role="status" aria-live="polite"></small>
+    <div class="scroll"><table id="sqlResult"></table></div>
+  </section>
+</main>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js"></script>
+<script>
+const ui = Object.fromEntries(['controls', 'seed', 'time', 'go', 'speed', 'date', 'downloadRtr',
+  'downloadInterval', 'clock', 'report', 'status', 'sqlControls', 'sqlExample', 'sqlRun', 'sqlText',
+  'sqlStatus', 'sqlResult'].map(id => [id, document.getElementById(id)]));
+let pyodide = null;   // the Pyodide runtime
+let page = null;      // the Python page module (page.py)
+let sqlReady = false; // sqlite3 and the warehouse files are loaded on the first query
+let timer = null;     // pending clock tick
+let endOfDay = false;
+const chunkSeconds = 900;  // simulate in 15-minute chunks so the page stays responsive
+
+// Python errors arrive with a full traceback; show only the final message line
+function pythonMessage(error) {
+  const lines = String(error.message || error).trim().split('\n');
+  return lines[lines.length - 1].replace(/^\w+Error: /, '');
+}
+
+function setStatus(text) { ui.status.textContent = text; }
+
+function render(view) {
+  endOfDay = view.endOfDay;
+  ui.clock.textContent = view.clockText;
+  const caption = ui.report.caption;
+  ui.report.replaceChildren(caption);
+  const head = ui.report.createTHead().insertRow();
+  for (const title of view.headers) head.appendChild(document.createElement('th')).textContent = title;
+  const lcw = view.headers.indexOf('LCW'), ar = view.headers.indexOf('AR %');
+  const body = ui.report.createTBody();
+  for (const values of view.rows) {
+    const row = body.insertRow();
+    values.forEach((value, i) => {
+      const cell = row.insertCell();
+      cell.textContent = value;
+      if ((i === lcw && value >= 60) || (i === ar && parseFloat(value) >= 15)) cell.className = 'warn';
+    });
+  }
+}
+
+function stopClock() { clearTimeout(timer); timer = null; }
+
+function scheduleTick() {
+  stopClock();
+  const speed = Number(ui.speed.value);
+  if (speed > 0 && !endOfDay) timer = setTimeout(tick, 1000);
+}
+
+function tick() {
+  // Each real second advances the simulated clock by the chosen speed
+  render(JSON.parse(page.advance(Number(ui.speed.value))));
+  if (endOfDay) {
+    ui.speed.value = '0';
+    setStatus('End of day reached (20:00:00).');
+  }
+  scheduleTick();
+}
+
+async function goToTime() {
+  stopClock();
+  ui.controls.disabled = true;
+  try {
+    const seedText = ui.seed.value.trim();
+    if (!/^\d+$/.test(seedText)) throw Error('Seed must be a whole number of 0 or more.');
+    let timeText = ui.time.value;
+    if (/^\d\d:\d\d$/.test(timeText)) timeText += ':00';  // some browsers drop :00 seconds
+    const target = page.targetSeconds(timeText);
+    let view = JSON.parse(page.reset(Number(seedText)));
+    while (view.clock < target) {
+      setStatus('Simulating ' + view.clockText + '\u2026');
+      await new Promise(resolve => setTimeout(resolve, 0));  // let the browser repaint
+      view = JSON.parse(page.advance(Math.min(chunkSeconds, target - view.clock)));
+    }
+    render(view);
+    setStatus('Ready at ' + view.clockText + ' (seed ' + seedText + ').');
+  } catch (error) {
+    setStatus(pythonMessage(error));
+  } finally {
+    ui.controls.disabled = false;
+    scheduleTick();
+  }
+}
+
+function download(kind) {
+  let proxy;
+  try {
+    proxy = kind === 'rtr' ? page.rtrCsvBytes() : page.intervalCsvBytes(ui.date.value);
+  } catch (error) {
+    setStatus(pythonMessage(error));
+    return;
+  }
+  const bytes = proxy.toJs();  // Python bytes -> Uint8Array; the file keeps the native encoding
+  proxy.destroy();
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([bytes], {type: 'text/csv'}));
+  link.download = kind === 'rtr' ? 'RTR Export.csv' : 'RTR Interval Export.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  setStatus('Downloaded ' + link.download + ' at ' + ui.clock.textContent + '.');
+}
+
+async function copyIntoPyodide(name, binary) {
+  const response = await fetch(name);
+  if (!response.ok) throw Error('Missing ' + name);
+  pyodide.FS.writeFile(name, binary ? new Uint8Array(await response.arrayBuffer()) : await response.text());
+}
+
+// First query only: load Python's sqlite3 package and the three warehouse files
+async function loadWarehouse() {
+  ui.sqlStatus.textContent = 'Loading SQLite and the warehouse copy\u2026';
+  await pyodide.loadPackage('sqlite3');
+  for (const name of ['cmsdata.py', 'cmssqlite.py']) await copyIntoPyodide(name, false);
+  pyodide.FS.mkdirTree(pyodide.FS.cwd() + '/data');  // mkdirTree builds from the root, so give it the full path
+  for (const name of ['CallData', 'Mapping', 'Reporting', 'Employee']) await copyIntoPyodide('data/' + name + '.sqlite', true);
+  sqlReady = true;
+}
+
+function renderSqlResult(result) {
+  ui.sqlResult.replaceChildren();
+  const head = ui.sqlResult.createTHead().insertRow();
+  for (const title of result.columns) head.appendChild(document.createElement('th')).textContent = title;
+  const body = ui.sqlResult.createTBody();
+  for (const values of result.rows) {
+    const row = body.insertRow();
+    for (const value of values) row.insertCell().textContent = value === null ? 'NULL' : value;
+  }
+}
+
+async function runSql() {
+  ui.sqlControls.disabled = true;
+  try {
+    if (!sqlReady) await loadWarehouse();
+    const result = JSON.parse(page.sqlRun(ui.sqlText.value));
+    if (result.error) {
+      ui.sqlResult.replaceChildren();
+      ui.sqlStatus.textContent = 'Query error: ' + result.error;
+      return;
+    }
+    renderSqlResult(result);
+    ui.sqlStatus.textContent = result.rows.length + ' row(s)' + (result.truncated ? ' (first ' + result.limit + ' shown)' : '') + '.';
+  } catch (error) {
+    // Failures while loading can be plain objects rather than Error instances
+    const detail = error instanceof Error ? pythonMessage(error) : JSON.stringify(error);
+    ui.sqlStatus.textContent = 'Could not run the query: ' + detail;
+    console.error('SQL panel', error);
+  } finally {
+    ui.sqlControls.disabled = false;
+  }
+}
+
+function setUpSqlPanel() {
+  const examples = JSON.parse(page.sqlExamplesJson());
+  examples.forEach((example, i) => ui.sqlExample.add(new Option(example.title, String(i))));
+  ui.sqlExample.onchange = () => { ui.sqlText.value = examples[Number(ui.sqlExample.value)].sql; };
+  ui.sqlText.value = examples[0].sql;
+  ui.sqlRun.onclick = runSql;
+  ui.sqlControls.disabled = false;
+}
+
+async function start() {
+  pyodide = await loadPyodide();
+  // Copy the shared Python modules and report definitions into Pyodide's file system
+  for (const name of ['rtr.py', 'reports.py', 'reports.json', 'page.py']) {
+    const response = await fetch(name);
+    if (!response.ok) throw Error('Missing ' + name);
+    pyodide.FS.writeFile(name, await response.text());
+  }
+  pyodide.runPython("import sys\nif '.' not in sys.path: sys.path.insert(0, '.')");
+  page = pyodide.pyimport('page');
+  ui.go.onclick = goToTime;
+  ui.speed.onchange = scheduleTick;
+  ui.downloadRtr.onclick = () => download('rtr');
+  ui.downloadInterval.onclick = () => download('interval');
+  setUpSqlPanel();
+  await goToTime();
+}
+
+start().catch(error => {
+  setStatus('Could not start the simulator. Check your internet connection and open the page over HTTP. ' + error);
+});
+</script>
+</html>

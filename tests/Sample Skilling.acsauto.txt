@@ -1,0 +1,72 @@
+'LANGUAGE=ENU
+'SERVERNAME=__SERVER__
+
+Public Sub Main()
+
+'## cvs_cmd_begin
+'## ID = 8001
+'## Description = "Acd Administration, Change Agent Skills __GROUP__"
+'## Parameters.Add "Acd Administration","SubSystem"
+'## Parameters.Add "Change Agent Skills __GROUP__","FormName"
+'## Parameters.Add "-1","DummyType"
+'## Parameters.Add "-1","DummyAcd"
+'## Parameters.Add "1","Action"
+'## Parameters.Add "1", "SetSk_Acd"
+'## Parameters.Add "__AGENTS__","SetSk_AgentID"
+'## Parameters.Add "1","SetSk_CallHandPref"
+'## Parameters.Add "0","SetSk_DirectSkill"
+'## Parameters.Add "0","SetSk_DirectFirst"
+'## Parameters.Add "0","SetSk_ServiceObjective"
+'## Parameters.Add "4","SetSk_NumofSkills"
+'## Parameters.Add "14","BeginSetSkills"
+'## Parameters.Add "101", ""
+'## Parameters.Add "1", ""
+'## Parameters.Add "0",""
+'## Parameters.Add "0",""
+'## Parameters.Add "1053", ""
+'## Parameters.Add "2", ""
+'## Parameters.Add "0",""
+'## Parameters.Add "0",""
+'## Parameters.Add "1324", ""
+'## Parameters.Add "5", ""
+'## Parameters.Add "0",""
+'## Parameters.Add "0",""
+'## Parameters.Add "901", ""
+'## Parameters.Add "16", ""
+'## Parameters.Add "0",""
+'## Parameters.Add "0",""
+'## Parameters.Add "","SetSk_Warning"
+
+On Error Resume Next
+
+Set AgMngObj = cvsSrv.AgentMgmt
+ReDim SetArr (4,4)
+SetArr(1,1)= 101
+SetArr(1,2)= 1
+SetArr(1,3)= 0
+SetArr(1,4)= 0
+SetArr(2,1)= 1053
+SetArr(2,2)= 2
+SetArr(2,3)= 0
+SetArr(2,4)= 0
+SetArr(3,1)= 1324
+SetArr(3,2)= 5
+SetArr(3,3)= 0
+SetArr(3,4)= 0
+SetArr(4,1)= 901
+SetArr(4,2)= 16
+SetArr(4,3)= 0
+SetArr(4,4)= 0
+
+AgMngObj.AcdStartUp -1, "", cvsSrv.ServerKey, -1
+AgMngObj.OleAgentSetSkill_R16_1 1, "__AGENTS__",1,  0,0, 0, 4,SetArr, ""
+
+'## cvs_cmd_end
+
+Dim fso, flgfile
+Set fso = CreateObject("Scripting.FileSystemObject")
+Set flgfile = fso.OpenTextFile("__FLAG__", 2, True)
+flgfile.Write ""
+flgfile.Close
+
+End Sub

@@ -1,0 +1,69 @@
+    
+    'LANGUAGE=ENU
+    'SERVERNAME=__SERVER__
+    
+    Public Sub Main()
+
+        dim staH, curH 
+
+        staH = hour(now())
+        curH = hour(now())
+
+        do while curH = staH
+
+    '## cvs_cmd_begin
+    '## ID = 2001
+    '## Description = "Report: __REPORT__: Export Data"
+    '## Parameters.Add "__REPORT__","_Report"
+    '## Parameters.Add "1","_ACD"
+    '## Parameters.Add "__OUTPUT__\__FILE__","_Output"
+
+        On Error Resume Next
+
+        cvsSrv.Reports.ACD = 1
+        Set Info = cvsSrv.Reports.Reports("__REPORT__")
+
+        If Info Is Nothing Then
+            
+            If cvsSrv.Interactive Then
+                MsgBox "The report __REPORT__ was not found on ACD 1.", vbCritical Or vbOKOnly, "Avaya CMS Supervisor"
+            Else
+                Set Log = CreateObject("ACSERR.cvsLog") 
+                Log.AutoLogWrite "The report __REPORT__ was not found on ACD 1."
+                Set Log = Nothing
+            End If
+
+        Else
+
+            b = cvsSrv.Reports.CreateReport(Info,Rep)
+            
+            If b Then
+	
+                Rep.Window.Top = 2340
+                Rep.Window.Left = 16395
+                Rep.Window.Width = 13200
+                Rep.Window.Height = 11250        
+                Rep.TimeZone = "default"
+                Rep.SetProperty "SPLIT(S)","1053;1324;1586;3592;4089;4629;4980;7722;8364;8967"
+	            b = Rep.ExportData("__OUTPUT__\__FILE__", 44, 0, True, True, True)
+                Rep.Quit
+
+                If Not cvsSrv.Interactive Then cvsSrv.ActiveTasks.Remove Rep.TaskID
+                    Set Rep = Nothing
+                End If
+            
+            End If
+
+            Set Info = Nothing
+    
+    '## cvs_cmd_end
+    
+        curH = hour(now())
+
+        Set WshShell = CreateObject("WScript.Shell")
+        theSleepFile = "__OUTPUT__\autoSleepTimerRTR.vbs"
+        WshShell.Run "wscript.exe """ & theSleepFile & """", ,true
+
+        loop
+
+    End Sub

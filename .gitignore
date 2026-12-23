@@ -1,0 +1,8 @@
+# Runtime files from the simulated CMS COM server and the .acsauto runner
+run/
+# Bytecode the COM server process may write (it is started without -B)
+__pycache__/
+# Playwright and its dependencies for the browser check (npm install)
+node_modules/
+# Scratch files
+.temp/
