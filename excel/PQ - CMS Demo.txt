@@ -1,0 +1,206 @@
+' === qryServerName ===
+//v01
+// Server holding the one-database warehouse (windows/cmssql.py --database). Change it to the Azure server name for the online copy.
+"(localdb)\MSSQLLocalDB" meta [IsParameterQuery = true, Type = "Text", IsParameterQueryRequired = true]
+
+' === qryDatabaseName ===
+//v01
+"CmsDemo" meta [IsParameterQuery = true, Type = "Text", IsParameterQueryRequired = true]
+
+' === fnxStartTime ===
+//v01
+// CMS starttime (an HHMM number such as 1430) to a time of day
+(startTime as number) as time =>
+    #time(Number.IntegerDivide(startTime, 100), Number.Mod(startTime, 100), 0)
+
+' === fnxDivide ===
+//v01
+// Ratio that is null instead of an error when there is nothing to divide by (for example ASA with no handled calls)
+(numerator as nullable number, denominator as nullable number) as nullable number =>
+    if numerator = null or denominator = null or denominator = 0 then null else numerator / denominator
+
+' === qryEmployee ===
+//v01
+// Roster from the navigation table (no native query, so the filter and column choice fold to SQL)
+let
+    Source = Sql.Database(qryServerName, qryDatabaseName),
+    Employee_vwEmployee = Source{[Schema = "Employee", Item = "vwEmployee"]}[Data],
+    #"Removed Other Columns" = Table.SelectColumns(Employee_vwEmployee,
+        {"CMSID", "Agent Name", "Staff Group", "Location Name", "LOB", "StartDate", "EndDate"})
+in
+    #"Removed Other Columns"
+
+' === qrySkillLibrary ===
+//v01
+// Skill library rows for skills (not VDNs); folds to SQL like qryEmployee
+let
+    Source = Sql.Database(qryServerName, qryDatabaseName),
+    Mapping_tblSkillVdnLibrary = Source{[Schema = "Mapping", Item = "tblSkillVdnLibrary"]}[Data],
+    #"Filtered Rows" = Table.SelectRows(Mapping_tblSkillVdnLibrary, each [Skill VDN Type] = "Skill"),
+    #"Removed Other Columns" = Table.SelectColumns(#"Filtered Rows", {"ServerID", "Skill VDN", "LOB", "Sub LOB", "Eng-Spn"})
+in
+    #"Removed Other Columns"
+
+' === qryIntervalPerformance ===
+//v01
+// Interval performance by CMS and LOB for the latest completed day
+let
+    Source = Sql.Database(qryServerName, qryDatabaseName, [Query = "
+/*
+	Purpose: interval totals by CMS and LOB for the latest completed day
+	Date: 2026-12-23
+	Version: v01
+*/
+SELECT
+	srcCallData.row_date AS RowDate,
+	srcCallData.starttime AS StartTime,
+	srcCms.CommonName AS CMS,
+	srcCallData.[LOB] AS LOB,
+	SUM(srcCallData.callsoffered) AS Offered,
+	SUM(srcCallData.acdcalls) AS Handled,
+	SUM(srcCallData.abncalls) AS Abandoned,
+	SUM(srcCallData.acceptable) AS Acceptable,
+	SUM(srcCallData.anstime) AS AnsTime,
+	SUM(srcCallData.acdtime + srcCallData.acwtime + srcCallData.holdtime) AS HandleTime,
+	SUM(srcCallData.i_stafftime) AS StaffTime,
+	SUM(srcCallData.i_auxtime) AS AuxTime,
+	SUM(srcCallData.i_acdtime + srcCallData.i_acwtime) AS BusyTime
+FROM [Reporting].[vwCallData] srcCallData
+	INNER JOIN [Mapping].[tblCMS] srcCms
+		ON srcCallData.ServerID = srcCms.ID
+		AND srcCallData.ACD = srcCms.ACD
+	-- Latest completed day: CMS writes dagent rows only once a day has ended
+	INNER JOIN (SELECT MAX(row_date) AS row_date FROM [CallData].[vwDagent]) srcLatestDay
+		ON srcCallData.row_date = srcLatestDay.row_date
+WHERE srcCallData.[Skill VDN Type] = 'Skill'
+GROUP BY
+	srcCallData.row_date,
+	srcCallData.starttime,
+	srcCms.CommonName,
+	srcCallData.[LOB]
+ORDER BY
+	srcCallData.starttime,
+	srcCms.CommonName,
+	srcCallData.[LOB]
+"]),
+    #"Added Interval" = Table.AddColumn(Source, "Interval", each fnxStartTime([StartTime])),
+    #"Added AR %" = Table.AddColumn(#"Added Interval", "AR %", each fnxDivide([Abandoned], [Handled] + [Abandoned])),
+    #"Added SVL %" = Table.AddColumn(#"Added AR %", "SVL %", each fnxDivide([Acceptable], [Handled] + [Abandoned])),
+    #"Added ASA" = Table.AddColumn(#"Added SVL %", "ASA", each Number.Round(fnxDivide([AnsTime], [Handled]), 0)),
+    #"Added AHT" = Table.AddColumn(#"Added ASA", "AHT", each Number.Round(fnxDivide([HandleTime], [Handled]), 0)),
+    // Occupancy: time on calls as a share of time available for calls (staffed minus AUX)
+    #"Added Occ %" = Table.AddColumn(#"Added AHT", "Occ %", each fnxDivide([BusyTime], [StaffTime] - [AuxTime])),
+    #"Removed Columns" = Table.RemoveColumns(#"Added Occ %", {"StartTime", "Acceptable", "AnsTime", "HandleTime", "BusyTime"}),
+    #"Reordered Columns" = Table.ReorderColumns(#"Removed Columns", {"RowDate", "Interval", "CMS", "LOB", "Offered",
+        "Handled", "Abandoned", "AR %", "SVL %", "ASA", "AHT", "Occ %", "StaffTime", "AuxTime"}),
+    #"Changed Type" = Table.TransformColumnTypes(#"Reordered Columns", {{"RowDate", type date}, {"Interval", type time},
+        {"CMS", type text}, {"LOB", type text}, {"Offered", Int64.Type}, {"Handled", Int64.Type}, {"Abandoned", Int64.Type},
+        {"AR %", Percentage.Type}, {"SVL %", Percentage.Type}, {"ASA", Int64.Type}, {"AHT", Int64.Type},
+        {"Occ %", Percentage.Type}, {"StaffTime", Int64.Type}, {"AuxTime", Int64.Type}})
+in
+    #"Changed Type"
+
+' === qryAgentDaily ===
+//v01
+// Agent results for the latest completed day, with the roster merged in Power Query
+let
+    Source = Sql.Database(qryServerName, qryDatabaseName, [Query = "
+/*
+	Purpose: agent daily totals for the latest completed day
+	Date: 2026-12-23
+	Version: v01
+*/
+SELECT
+	srcDagent.row_date AS RowDate,
+	srcCms.CommonName AS CMS,
+	srcDagent.logid AS LoginId,
+	COUNT(*) AS Skills,
+	SUM(srcDagent.acdcalls) AS Handled,
+	SUM(srcDagent.acdtime + srcDagent.acwtime + srcDagent.holdtime) AS HandleTime,
+	SUM(srcDagent.i_acdtime + srcDagent.i_acwtime) AS BusyTime,
+	-- Staffed, AUX and available time repeat in every skill an agent holds, so take one skill's value
+	MAX(srcDagent.i_stafftime) AS StaffTime,
+	MAX(srcDagent.i_auxtime) AS AuxTime
+FROM [CallData].[vwDagent] srcDagent
+	INNER JOIN [Mapping].[tblCMS] srcCms
+		ON srcDagent.serverid = srcCms.ID
+		AND srcDagent.acd = srcCms.ACD
+	INNER JOIN (SELECT MAX(row_date) AS row_date FROM [CallData].[vwDagent]) srcLatestDay
+		ON srcDagent.row_date = srcLatestDay.row_date
+GROUP BY
+	srcDagent.row_date,
+	srcCms.CommonName,
+	srcDagent.logid
+"]),
+    #"Merged qryEmployee" = Table.NestedJoin(Source, {"LoginId"}, qryEmployee, {"CMSID"}, "qryEmployee", JoinKind.LeftOuter),
+    #"Expanded qryEmployee" = Table.ExpandTableColumn(#"Merged qryEmployee", "qryEmployee",
+        {"Agent Name", "Staff Group", "Location Name", "StartDate", "EndDate"}),
+    // A roster row applies from StartDate to EndDate, as in the warehouse joins (row_date BETWEEN StartDate AND EndDate)
+    #"Filtered Rows" = Table.SelectRows(#"Expanded qryEmployee",
+        // Date.From on both sides: the native query and the navigation table return SQL dates as different types
+        each [StartDate] = null
+            or (Date.From([RowDate]) >= Date.From([StartDate]) and Date.From([RowDate]) <= Date.From([EndDate]))),
+    #"Added AHT" = Table.AddColumn(#"Filtered Rows", "AHT", each Number.Round(fnxDivide([HandleTime], [Handled]), 0)),
+    #"Added AUX %" = Table.AddColumn(#"Added AHT", "AUX %", each fnxDivide([AuxTime], [StaffTime])),
+    #"Added Occ %" = Table.AddColumn(#"Added AUX %", "Occ %", each fnxDivide([BusyTime], [StaffTime] - [AuxTime])),
+    #"Removed Columns" = Table.RemoveColumns(#"Added Occ %", {"HandleTime", "BusyTime", "StartDate", "EndDate"}),
+    #"Reordered Columns" = Table.ReorderColumns(#"Removed Columns", {"RowDate", "CMS", "Staff Group", "Agent Name",
+        "LoginId", "Location Name", "Skills", "Handled", "AHT", "AUX %", "Occ %", "StaffTime", "AuxTime"}),
+    #"Sorted Rows" = Table.Sort(#"Reordered Columns", {{"CMS", Order.Ascending}, {"Staff Group", Order.Ascending},
+        {"Agent Name", Order.Ascending}}),
+    #"Changed Type" = Table.TransformColumnTypes(#"Sorted Rows", {{"RowDate", type date}, {"CMS", type text},
+        {"Staff Group", type text}, {"Agent Name", type text}, {"LoginId", type text}, {"Location Name", type text},
+        {"Skills", Int64.Type}, {"Handled", Int64.Type}, {"AHT", Int64.Type}, {"AUX %", Percentage.Type},
+        {"Occ %", Percentage.Type}, {"StaffTime", Int64.Type}, {"AuxTime", Int64.Type}})
+in
+    #"Changed Type"
+
+' === qryLoginSkills ===
+//v01
+// Skills each agent held at login on the latest day: haglog's 60 skill/level column pairs turned into rows
+let
+    Source = Sql.Database(qryServerName, qryDatabaseName, [Query = "
+/*
+	Purpose: agent logins with the skills held at login, latest day
+	Date: 2026-12-23
+	Version: v01
+*/
+SELECT
+	srcCms.CommonName AS CMS,
+	srcHaglog.*
+FROM [CallData].[vwHaglog] srcHaglog
+	INNER JOIN [Mapping].[tblCMS] srcCms
+		ON srcHaglog.serverid = srcCms.ID
+		AND srcHaglog.acd = srcCms.ACD
+	INNER JOIN (SELECT MAX(row_date) AS row_date FROM [CallData].[vwHaglog]) srcLatestDay
+		ON srcHaglog.row_date = srcLatestDay.row_date
+"]),
+    #"Removed Columns" = Table.RemoveColumns(Source, {"acd", "seq_num", "login", "login_utc"}),
+    #"Unpivoted Other Columns" = Table.UnpivotOtherColumns(#"Removed Columns",
+        {"CMS", "row_date", "serverid", "logid", "login_est"}, "Attribute", "Value"),
+    // Unused pairs are 0 (skill 0 at level 0)
+    #"Filtered Rows" = Table.SelectRows(#"Unpivoted Other Columns", each [Value] <> 0),
+    // logonskillN and sklevelN belong together: split each column name into its item and pair number
+    #"Added Pair" = Table.AddColumn(#"Filtered Rows", "Pair", each Number.FromText(Text.Select([Attribute], {"0".."9"}))),
+    #"Added Item" = Table.AddColumn(#"Added Pair", "Item", each Text.Remove([Attribute], {"0".."9"})),
+    #"Removed Attribute" = Table.RemoveColumns(#"Added Item", {"Attribute"}),
+    #"Pivoted Column" = Table.Pivot(#"Removed Attribute", {"logonskill", "sklevel"}, "Item", "Value"),
+    #"Merged qrySkillLibrary" = Table.NestedJoin(#"Pivoted Column", {"serverid", "logonskill"}, qrySkillLibrary,
+        {"ServerID", "Skill VDN"}, "qrySkillLibrary", JoinKind.LeftOuter),
+    #"Expanded qrySkillLibrary" = Table.ExpandTableColumn(#"Merged qrySkillLibrary", "qrySkillLibrary",
+        {"LOB", "Sub LOB", "Eng-Spn"}),
+    // APS (101 to 110) and site (901, 902) skills are administered but not in the skill library
+    #"Added Skill Type" = Table.AddColumn(#"Expanded qrySkillLibrary", "Skill Type",
+        each if [LOB] = null then "Non-routing" else "Routing"),
+    #"Removed Columns1" = Table.RemoveColumns(#"Added Skill Type", {"serverid", "Pair"}),
+    #"Renamed Columns" = Table.RenameColumns(#"Removed Columns1", {{"row_date", "RowDate"}, {"logid", "LoginId"},
+        {"login_est", "Login Time"}, {"logonskill", "Skill"}, {"sklevel", "Level"}}),
+    #"Reordered Columns" = Table.ReorderColumns(#"Renamed Columns", {"RowDate", "CMS", "LoginId", "Login Time",
+        "Skill", "Level", "Skill Type", "LOB", "Sub LOB", "Eng-Spn"}),
+    #"Sorted Rows" = Table.Sort(#"Reordered Columns", {{"Login Time", Order.Ascending}, {"LoginId", Order.Ascending},
+        {"Level", Order.Ascending}}),
+    #"Changed Type" = Table.TransformColumnTypes(#"Sorted Rows", {{"RowDate", type date}, {"CMS", type text},
+        {"LoginId", type text}, {"Login Time", type datetime}, {"Skill", Int64.Type}, {"Level", Int64.Type},
+        {"Skill Type", type text}, {"LOB", type text}, {"Sub LOB", type text}, {"Eng-Spn", type text}})
+in
+    #"Changed Type"

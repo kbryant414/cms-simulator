@@ -22,7 +22,8 @@ It has two parts:
 | `windows/comserver.py` | COM wrapper and per-user registration (Windows, pywin32) |
 | `windows/Invoke-AcsAuto.ps1` | Runs an unchanged `.acsauto` script against the fake |
 | `web/cmsdata.py`, `web/cmsmapping.json` | Rows for the warehouse tables (hsplit, hagent, dagent, haglog, the mapping tables and the employee roster) |
-| `windows/cmssql.py` | Builds the warehouse in SQL Server LocalDB (pyodbc, ODBC Driver 18) |
+| `windows/cmssql.py` | Builds the warehouse in SQL Server: LocalDB, or one database such as Azure SQL Database, with read-only demo users (pyodbc, ODBC Driver 18) |
+| `excel/PQ - CMS Demo.txt`, `excel/New-DemoWorkbook.ps1`, `excel/CMS Demo.xlsx` | Power Query demo: the queries, the script that builds the workbook, and the workbook |
 | `web/cmssqlite.py`, `web/data/*.sqlite` | SQLite copy of the warehouse for the browser page (14 days; agent tables 7) |
 | `run/` | Logs, saved skill changes and runner files at run time (ignored by Git) |
 | `web/export.py` | Command-line export |
@@ -249,7 +250,56 @@ Agent queries join the roster the way the project's queries do: `logid = [CMSID]
 - A full 45-day build took about 5 minutes before the agent tables were added; expect it to take longer now.
 - Not simulated: VDN rows (`hvdn`, `[Skill VDN Type] = 'VDN'`), AUX reason codes (`i_auxtime0` to `i_auxtime9`), other warehouse databases the queries join (Workforce, Reference), the "Skilling - Agent Audit" process and its Oracle admin log. Queries that use those fail with "Invalid object name".
 
-`tests/test_cmsdata.py` checks the rows (including against the saved interval export, agent totals against hsplit, haglog skill order and roster coverage). `tests/test_cmssql.py` builds a throwaway `Test_` copy and runs query shapes taken from the project: the Post Mortem join, the dashboard's `vwCallData` aggregate with its interval expression, two-part names, dagent against hsplit, and dagent joined to vwEmployee. It is skipped without LocalDB.
+`tests/test_cmsdata.py` checks the rows (including against the saved interval export, agent totals against hsplit, haglog skill order and roster coverage). `tests/test_cmssql.py` builds a throwaway `Test_` copy and runs query shapes taken from the project: the Post Mortem join, the dashboard's `vwCallData` aggregate with its interval expression, two-part names, dagent against hsplit, and dagent joined to vwEmployee. It also builds a one-database copy and checks the demo users and the workbook's SQL (below). It is skipped without LocalDB.
+
+### One database (Azure SQL Database)
+
+Azure SQL Database cannot query across databases, so `--database NAME` builds everything into one database instead, with schemas named after the warehouse databases. The same two-part names then work without synonyms: `[CallData].[vwHsplit]`, `[Mapping].[tblCMS]`, `[Reporting].[vwCallData]`, `[Employee].[vwEmployee]`.
+
+    python windows/cmssql.py --build --database CmsDemo --days 14 --end-date 2026-06-01          # LocalDB
+    python windows/cmssql.py --build --server tcp:NAME.database.windows.net,1433 --database DB --auth entra --user you@example.com
+    python windows/cmssql.py --status --database DB ...
+    python windows/cmssql.py --drop --database DB ...
+
+- `--auth entra` signs in through the browser (Microsoft Entra), so no admin password is stored. `--auth sql --user NAME` asks for a password instead. LocalDB uses Windows sign-in.
+- On LocalDB the database is created if it is missing. On any other server it must already exist; the script never creates one there, because on Azure that could create a paid database.
+- An existing database is used only if it carries the script's marker or is empty. A rebuild replaces the four schemas and their contents and keeps demo users. `--drop` removes the schemas and demo users, and drops the database only if it is on LocalDB and the script created it.
+- A paused serverless database refuses or delays connections while it resumes. The script waits up to 60 seconds per attempt and retries, and it connects before simulating so the database is awake by the time rows load.
+- `--auth entra` fails with error 0x534 when the Entra admin is a personal Microsoft account (for example one based on Gmail): Azure adds it to the directory as a guest, and the ODBC driver's interactive sign-in does not accept it. Use `--auth sql` with the server's SQL admin login instead.
+
+Server firewall rules (Azure only) let one address in at a time; the rules are checked at Azure's gateway, so blocked addresses never reach the database:
+
+    python windows/cmssql.py --allow-ip employerA --ip 203.0.113.7 --server ... --auth sql --user ADMIN   # rule demo-employerA
+    python windows/cmssql.py --list-ips ...
+    python windows/cmssql.py --remove-ip employerA ...
+
+The script only creates and removes rules named `demo-NAME` and accepts only public IPv4 addresses. It needs a connection itself, so if your own address changes, update your rule in the Azure portal (server, **Security > Networking**).
+
+Demo users are contained database users (no server login) in the role `demoReader`, which may only read the four schemas:
+
+    python windows/cmssql.py --add-user employerA --server ... --database DB --auth entra     # asks for the password twice
+    python windows/cmssql.py --list-users ...
+    python windows/cmssql.py --remove-user employerA ...
+
+Passwords are typed at a prompt (at least 12 characters) and sent as a query parameter, never written to a file or pasted into SQL text. The script lists and removes only users it created. LocalDB does not allow contained users with passwords by default, so the tests create users without a login and check their permissions with `EXECUTE AS USER`; password sign-in is for Azure.
+
+## Excel demo workbook
+
+`excel/CMS Demo.xlsx` shows Power Query against the warehouse. The queries live in `excel/PQ - CMS Demo.txt`, and `excel/New-DemoWorkbook.ps1` builds the workbook from them through Excel: it adds every query, loads the three report queries to sheets, refreshes and saves.
+
+    .\excel\New-DemoWorkbook.ps1                                                    # LocalDB, database CmsDemo
+    .\excel\New-DemoWorkbook.ps1 -server tcp:NAME.database.windows.net,1433 -database DB -noRefresh
+
+| Query | What it shows |
+|---|---|
+| `qryServerName`, `qryDatabaseName` | Parameters for the server and database |
+| `fnxStartTime`, `fnxDivide` | Functions: HHMM `starttime` to a time; a ratio that is null instead of an error on zero |
+| `qryEmployee`, `qrySkillLibrary` | Navigation queries (no native SQL), so their filters and column choices fold to SQL; connection only |
+| `qryIntervalPerformance` | Native T-SQL totals from `vwCallData` by interval, CMS and LOB, then AR %, SVL %, ASA, AHT and occupancy in Power Query |
+| `qryAgentDaily` | Native T-SQL agent totals from `vwDagent`, merged in Power Query with the roster over its date range |
+| `qryLoginSkills` | haglog's 60 skill/level column pairs unpivoted into rows, paired again and merged with the skill library to tell routing from non-routing skills |
+
+The native queries pick the latest completed day themselves (the latest `row_date` in `dagent`, which CMS writes only when a day has ended), so the workbook works with any build. A viewer refreshing against Azure chooses **Database** credentials, enters the demo user's name and password (Excel stores them in its own settings, not in the workbook) and approves each native query once. If the login is refused, the credential level should be the database (`server;database`), not the server: a contained demo user exists only inside its database. Refreshing through COM cannot show Excel's credential dialog, so before the script can build against Azure, refresh once in Excel itself to store the credentials. The workbook's **About** sheet says the same. `tests/test_cmssql.py` runs the workbook's native SQL against a one-database build.
 
 ## SQLite copy and the browser SQL panel
 

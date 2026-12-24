@@ -1,5 +1,5 @@
 # Purpose: tests for the LocalDB warehouse (windows/cmssql.py) using queries shaped like the project's
-# Version: v02
+# Version: v03
 # Skipped unless Windows, pyodbc, ODBC Driver 18 and LocalDB are available. Builds a throwaway
 # copy with the database prefix Test_ (its files go to the default data folder) and drops it afterwards.
 import datetime
@@ -154,6 +154,158 @@ class WarehouseTests(unittest.TestCase):
         self.assertTrue(self.cmssql.isOurs(cursor, "Test_CallData"))
         self.assertIsNone(self.cmssql.isOurs(cursor, "Test_DoesNotExist"))
         self.assertFalse(self.cmssql.isOurs(cursor, "master"))  # never treated as ours
+
+
+singleDatabase = "Test_CmsDemo"
+foreignDatabase = "Test_NotOurs"
+
+
+@unittest.skipUnless(sys.platform == "win32" and localDbReady(), "needs LocalDB, pyodbc and ODBC Driver 18")
+class SingleDatabaseTests(unittest.TestCase):
+    """One-database layout (for Azure SQL Database), built in LocalDB."""
+
+    @classmethod
+    def setUpClass(cls):
+        import cmssql
+        cls.cmssql = cmssql
+        cmssql.build(cmssql.defaultServer, "", 42, day, 2, "10:15:00", database=singleDatabase)
+        cls.connection = cmssql.connect(cmssql.defaultServer, singleDatabase)
+        cls.tables = cmsdata.buildTables(42, day, 2, "10:15:00")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.connection.close()
+        cls.cmssql.dropSingle(cls.cmssql.defaultServer, singleDatabase, "windows", None, None)
+        master = cls.cmssql.connect(cls.cmssql.defaultServer)
+        cursor = master.cursor()
+        cursor.execute("SELECT DB_ID(?)", foreignDatabase)
+        if cursor.fetchone()[0] is not None:
+            cursor.execute(f"ALTER DATABASE [{foreignDatabase}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")  # pooled connections
+            cursor.execute(f"DROP DATABASE [{foreignDatabase}]")
+        master.close()
+
+    def query(self, sql, *params):
+        cursor = self.connection.cursor()
+        cursor.execute(sql, *params)
+        return cursor.fetchall()
+
+    def testTwoPartNamesWithoutSynonyms(self):
+        for name, rows in (("[CallData].[vwHsplit]", self.tables["hsplit"]), ("[CallData].[vwHagent]", self.tables["hagent"]),
+                           ("[CallData].[vwDagent]", self.tables["dagent"]), ("[CallData].[vwHaglog]", self.tables["haglog"]),
+                           ("[Reporting].[vwCallData]", self.tables["hsplit"])):
+            self.assertEqual(self.query(f"SELECT COUNT(*) FROM {name}")[0][0], len(rows), name)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM [Employee].[vwEmployee]")[0][0], 600)
+        self.assertEqual(self.query("SELECT COUNT(*) FROM [Mapping].[tblSkillVdnLibrary]")[0][0], 30)
+        synonyms = self.query("SELECT COUNT(*) FROM sys.synonyms")[0][0]
+        self.assertEqual(synonyms, 0)  # real schemas, so Azure SQL Database can run the same names
+
+    def testRebuildKeepsUsersAndGrants(self):
+        cursor = self.connection.cursor()
+        self.cmssql.addUser(cursor, "Test_viewer", None)
+        try:
+            self.cmssql.build(self.cmssql.defaultServer, "", 42, day, 1, "09:00:00", database=singleDatabase)
+            self.assertIn("Test_viewer", self.cmssql.listUsers(cursor))
+            cursor.execute("EXECUTE AS USER = 'Test_viewer'")
+            try:
+                cursor.execute("SELECT COUNT(*) FROM [Reporting].[vwCallData]")
+                self.assertEqual(cursor.fetchone()[0], 3 * 10 * 2)  # the rebuilt day: 08:00 and 08:30
+            finally:
+                cursor.execute("REVERT")
+        finally:
+            self.cmssql.removeUser(cursor, "Test_viewer")
+            self.cmssql.build(self.cmssql.defaultServer, "", 42, day, 2, "10:15:00", database=singleDatabase)
+
+    def testDemoUserIsReadOnly(self):
+        import pyodbc
+        cursor = self.connection.cursor()
+        self.cmssql.addUser(cursor, "Test_employer", None)
+        try:
+            self.assertEqual(self.cmssql.listUsers(cursor), ["Test_employer"])
+            cursor.execute("EXECUTE AS USER = 'Test_employer'")
+            try:
+                cursor.execute("SELECT COUNT(*) FROM [CallData].[vwDagent] srcDagent "
+                               "INNER JOIN [Employee].[vwEmployee] srcEmployee ON srcDagent.logid = srcEmployee.CMSID")
+                self.assertEqual(cursor.fetchone()[0], len(self.tables["dagent"]))
+                for sql in ("DELETE FROM [Mapping].[tblCMS]", "UPDATE [CallData].[hsplit] SET acdcalls = 0",
+                            "CREATE TABLE [CallData].[x] (a int)", "DROP VIEW [Reporting].[vwCallData]"):
+                    with self.assertRaises(pyodbc.Error, msg=sql):
+                        cursor.execute(sql)
+            finally:
+                cursor.execute("REVERT")
+            with self.assertRaises(SystemExit):
+                self.cmssql.addUser(cursor, "Test_employer", None)  # already exists
+            with self.assertRaises(SystemExit):
+                self.cmssql.addUser(cursor, "bad name;", None)
+        finally:
+            self.cmssql.removeUser(cursor, "Test_employer")
+        self.assertEqual(self.cmssql.listUsers(cursor), [])
+        with self.assertRaises(SystemExit):
+            self.cmssql.removeUser(cursor, "dbo")  # only users this script created
+
+    def testRefusesForeignDatabase(self):
+        master = self.cmssql.connect(self.cmssql.defaultServer)
+        cursor = master.cursor()
+        cursor.execute("SELECT DB_ID(?)", foreignDatabase)
+        if cursor.fetchone()[0] is None:
+            self.cmssql.createDatabase(cursor, foreignDatabase, self.cmssql.defaultDatabaseFolder, "placeholder")
+            cursor.execute(f"EXEC [{foreignDatabase}].sys.sp_dropextendedproperty @name = ?", self.cmssql.markerName)
+        cursor.execute(f"USE [{foreignDatabase}]")
+        cursor.execute("CREATE TABLE dbo.keepMe (a int)")
+        master.close()
+        with self.assertRaises(SystemExit):
+            self.cmssql.build(self.cmssql.defaultServer, "", 42, day, 1, "09:00:00", database=foreignDatabase)
+        with self.assertRaises(SystemExit):
+            self.cmssql.dropSingle(self.cmssql.defaultServer, foreignDatabase, "windows", None, None)
+        check = self.cmssql.connect(self.cmssql.defaultServer, foreignDatabase)
+        self.assertEqual(check.cursor().execute("SELECT COUNT(*) FROM dbo.keepMe").fetchone()[0], 0)  # untouched
+        check.close()
+
+    def testDemoWorkbookQueriesRun(self):
+        # The native SQL inside excel/PQ - CMS Demo.txt must run against the one-database layout
+        import re
+        text = (simulatorFolder / "excel" / "PQ - CMS Demo.txt").read_text(encoding="ascii")
+        queries = dict(re.findall(r"^' === (\w+) ===\n(.*?)(?=^' === |\Z)", text, re.S | re.M))
+        native = {name: re.search(r'\[Query = "(.*?)"\]', body, re.S) for name, body in queries.items()}
+        native = {name: match.group(1) for name, match in native.items() if match}
+        self.assertEqual(sorted(native), ["qryAgentDaily", "qryIntervalPerformance", "qryLoginSkills"])
+        for name, sql in native.items():
+            rows = self.query(sql)
+            self.assertTrue(rows, name)
+            self.assertTrue(all(r[0] == day - datetime.timedelta(days=1) for r in rows if name != "qryLoginSkills"),
+                            name)  # latest completed day
+        # Navigation queries name objects that must exist
+        for schema, item in re.findall(r'Schema = "(\w+)", Item = "(\w+)"', text):
+            self.assertIsNotNone(self.query("SELECT OBJECT_ID(?)", f"{schema}.{item}")[0][0], f"{schema}.{item}")
+
+    def testAzureConnectionText(self):
+        text = self.cmssql.connectionText("tcp:demo.database.windows.net,1433", "db", "entra", "a@b.com")
+        self.assertIn("Authentication=ActiveDirectoryInteractive", text)
+        self.assertIn("Encrypt=yes;TrustServerCertificate=no", text)
+        self.assertNotIn("Trusted_Connection", text)
+        text = self.cmssql.connectionText("tcp:demo.database.windows.net,1433", "db", "sql", "u", "p}w")
+        self.assertIn("PWD={p}}w}", text)
+        self.assertNotIn("Connection Timeout", text)  # not an ODBC keyword; connect() sets the login timeout
+
+
+class FirewallRuleTests(unittest.TestCase):
+    """Checks before any Azure firewall change (the T-SQL itself only runs against Azure)."""
+
+    def setUp(self):
+        import cmssql
+        self.cmssql = cmssql
+
+    def testAddresses(self):
+        self.assertEqual(self.cmssql.checkIpv4(" 8.8.8.8 "), "8.8.8.8")
+        for bad in ("10.0.0.5", "192.168.1.20", "127.0.0.1", "0.0.0.0", "255.255.255.255", "2001:4860::8888",
+                    "8.8.8", "8.8.8.8; DROP", ""):
+            with self.assertRaises(SystemExit, msg=bad):
+                self.cmssql.checkIpv4(bad)
+
+    def testRuleNames(self):
+        self.assertEqual(self.cmssql.firewallRuleName("employerA"), "demo-employerA")
+        for bad in ("a", "bad name", "x'; --"):
+            with self.assertRaises(SystemExit, msg=bad):
+                self.cmssql.firewallRuleName(bad)
 
 
 if __name__ == "__main__":
